@@ -1,0 +1,828 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Invoice Maker</title>
+<style>
+  :root { --ink:#1b2a4a; --line:#222; --head:#a9c4e4; --err:#c62828; }
+  * { box-sizing:border-box; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+  body { font-family:Arial, Helvetica, sans-serif; margin:0; background:#eef1f5; color:#111; }
+  .bar { background:var(--ink); color:#fff; padding:12px 20px; display:flex; gap:12px; align-items:center; }
+  .bar h1 { font-size:18px; margin:0 12px 0 0; }
+  button { cursor:pointer; border:0; border-radius:4px; padding:9px 16px; font-size:14px; background:#2e6bd6; color:#fff; }
+  button.sec { background:#e3e7ee; color:#111; }
+  button.del { background:transparent; color:var(--err); font-size:18px; padding:2px 8px; }
+  button.tab { background:transparent; color:#cfd8ea; border-bottom:3px solid transparent; border-radius:0; padding:8px 14px; }
+  button.tab.active { color:#fff; border-bottom-color:#a9c4e4; font-weight:bold; }
+  #lock { position:fixed; inset:0; background:var(--ink); display:flex; align-items:center; justify-content:center; z-index:100; }
+  .lockbox { background:#fff; padding:26px; width:320px; max-width:92vw; border-radius:8px; }
+  .lockbox h2 { margin:0 0 14px; font-size:20px; color:var(--ink); }
+  .lockbox input { width:100%; padding:9px; margin-bottom:12px; border:1px solid #9aa4b2; border-radius:4px; font-size:15px; }
+  .lockbox button { width:100%; }
+  #lockMsg { color:var(--err); font-size:13px; min-height:16px; margin-top:8px; }
+  body.locked .bar, body.locked .wrap { display:none; }
+  .wrap { max-width:960px; margin:20px auto; padding:0 12px; }
+  label { display:block; font-size:12px; font-weight:bold; margin-bottom:3px; color:#333; }
+  input[type=text], textarea, select { font-family:inherit; font-size:14px; }
+  input[type=text], textarea { width:100%; padding:6px 7px; border:1px solid #c3cad6; border-radius:3px; background:#fff; }
+  textarea { resize:vertical; }
+  input.bad, textarea.bad { border-color:var(--err) !important; background:#fff3f3 !important; }
+  .errmsg { color:var(--err); font-size:12px; margin:6px 12px; min-height:14px; }
+
+  /* ---- invoice sheet ---- */
+  .sheet { background:#fff; border:2px solid var(--line); font-size:14px; }
+  .co { position:relative; text-align:center; padding:10px 130px; border-bottom:2px solid var(--line); }
+  .co .name { font-size:26px; font-weight:bold; color:var(--ink); text-align:center; font-family:Georgia, 'Times New Roman', serif; }
+  .co .addr { text-align:center; font-size:12px; margin-top:6px; }
+  .co .line { flex-wrap:wrap; display:flex; gap:18px; justify-content:center; align-items:center; margin-top:6px; font-size:12px; }
+  .co .line span { white-space:nowrap; }
+  .co .line input { width:170px; text-align:center; }
+  .remember { font-size:12px; margin-top:6px; display:flex; gap:5px; align-items:center; justify-content:center; font-weight:normal; }
+  .top { display:flex; border-bottom:2px solid var(--line); }
+  .party { flex:1.6; border-right:2px solid var(--line); display:flex; flex-direction:column; }
+  .party .pn { padding:8px 10px; flex:1; }
+  .party .pn b { font-size:13px; display:block; margin-bottom:4px; }
+  .party .pn input { color:var(--ink); font-weight:bold; margin-bottom:6px; }
+  .party .pg { border-top:2px solid var(--line); padding:6px 10px; display:flex; gap:8px; align-items:center; font-size:13px; }
+  .party .pg input { width:220px; }
+  .inv { flex:1; }
+  .inv .tag { background:var(--head); text-align:center; font-weight:bold; padding:9px; border-bottom:2px solid var(--line); }
+  .meta { display:grid; grid-template-columns:auto 1fr; gap:8px 10px; align-items:center; padding:10px 12px; font-size:13px; }
+  .meta b { text-align:right; }
+  table { width:100%; border-collapse:collapse; }
+  th { background:var(--head); border:1px solid var(--line); padding:8px 6px; font-size:13px; }
+  .sheet td { border-left:1px solid var(--line); border-right:1px solid var(--line); border-bottom:1px solid #d6e4f4; padding:2px; }
+  .sheet td, .sheet th { text-align:center; }
+  .sheet tr.alt td { background:#eaf2fb; }
+  td input, td select { text-align:center; text-align-last:center; }
+  td input { border:0; border-radius:0; background:transparent; padding:6px; }
+  td select { width:100%; border:0; background:transparent; padding:6px; }
+  td input.bad { outline:1px solid var(--err); }
+  td.sr, td.amt { text-align:center; padding:6px; }
+  tr.fill td { height:30px; }
+  #body tr td input, #body tr td select { background:transparent; }
+  .add { margin:10px 12px; }
+  .taxsel { padding:0 12px; font-size:12px; display:flex; gap:8px; align-items:center; margin-bottom:6px; }
+  .taxsel select { padding:4px; }
+  .totrow { display:flex; justify-content:flex-end; gap:40px; padding:10px 18px; border-top:2px solid var(--line); font-weight:bold; font-size:13px; }
+  .bottom { display:flex; border-top:2px solid var(--line); }
+  .bleft { flex:1.6; border-right:2px solid var(--line); display:flex; flex-direction:column; }
+  .bright { flex:1; display:flex; flex-direction:column; }
+  .bl-remark { padding:8px 10px; border-bottom:2px solid var(--line); }
+  .bl-remark .w { font-style:italic; font-size:13px; min-height:18px; }
+  .bank { padding:8px 10px; display:grid; grid-template-columns:auto 1fr; gap:5px 8px; align-items:center; font-size:12px; font-weight:bold; }
+  .bank input { font-weight:normal; padding:4px 6px; }
+  .tx { padding:8px 12px; display:grid; grid-template-columns:1fr auto; gap:6px 10px; font-weight:bold; font-size:13px; border-bottom:2px solid var(--line); }
+  .tx span:nth-child(odd) { text-align:right; }
+  .tx .net { font-size:16px; padding-top:6px; }
+  .sign { flex:1; padding:8px 12px; min-height:110px; display:flex; flex-direction:column; justify-content:space-between; font-weight:bold; font-size:13px; }
+  .sign i { text-align:right; font-weight:normal; }
+  #dd { position:fixed; z-index:50; background:#fff; border:1px solid #6b7686; box-shadow:0 4px 14px rgba(0,0,0,.2); max-height:240px; overflow:auto; display:none; min-width:280px; border-radius:3px; }
+  #dd div { padding:7px 10px; cursor:pointer; font-size:14px; border-bottom:1px solid #eee; }
+  #dd div.act, #dd div:hover { background:#e3eefc; }
+  #dd div small { display:block; color:#666; font-size:11px; }
+  #dd div.none { cursor:default; color:#777; background:#fff; }
+  .co .line select { width:170px; padding:5px; }
+  .party .pn select { width:100%; padding:7px; font-weight:bold; color:var(--ink); border:1px solid #c3cad6; border-radius:3px; margin-bottom:6px; font-size:14px; background:#fff; }
+  #partyInfo { font-size:13px; line-height:1.45; min-height:20px; }
+  .pform input, .pform select { font-size:14px; }
+  .pform select { width:100%; padding:7px; border:1px solid #9aa4b2; border-radius:3px; background:#fff; }
+  #paTbl td { padding:6px 8px; font-size:13px; }
+  .taxsel small { color:#555; }
+  .logoBox { position:absolute; left:12px; top:10px; width:108px; text-align:left; }
+  .logoBox img { max-width:108px; max-height:84px; display:block; margin-bottom:4px; }
+  .sigbox { text-align:right; min-height:30px; }
+  .sigbox img { max-width:180px; max-height:70px; display:inline-block; }
+  button.mini { padding:3px 8px; font-size:11px; margin:2px 2px 0 0; }
+  .hist { margin-top:24px; background:#fff; padding:14px; border-radius:6px; }
+  .hist h2 { margin:0 0 8px; font-size:16px; }
+  .hist table th { background:#eee; border:0; }
+  .hist td { padding:6px 8px; font-size:14px; border:0; border-bottom:1px solid #eee; }
+  .pform { display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap; }
+  .pform > div { flex:1; min-width:90px; }
+  .pform select { width:100%; padding:7px; border:1px solid #9aa4b2; border-radius:3px; }
+  .pbtns { flex:0 0 auto !important; display:flex; gap:6px; }
+  #ptbl td { padding:6px 8px; font-size:14px; }
+
+  @media print {
+    body { background:#fff; }
+    #dd { display:none !important; }
+    #lock { display:none !important; }
+    .bar, .add, .errmsg, .hist, button, .noprint, .remember, .taxsel { display:none !important; }
+    .wrap { margin:0; max-width:none; padding:0; }
+    input[type=text], textarea, select { border:0 !important; padding:0; background:transparent !important; outline:0 !important; resize:none; appearance:none; -webkit-appearance:none; }
+    td input { padding:6px; } td select { padding:6px; }
+    ::placeholder { color:transparent; }
+    textarea::placeholder { color:transparent; }
+  }
+</style>
+</head>
+<body class="locked">
+<div id="lock">
+  <form class="lockbox" id="lockForm" autocomplete="off">
+    <h2>Invoice Maker</h2>
+    <label for="lockId">ID</label><input type="text" id="lockId" autocomplete="username">
+    <label for="lockPw">Password</label><input type="password" id="lockPw" autocomplete="current-password">
+    <button type="submit">Sign in</button>
+    <div id="lockMsg"></div>
+  </form>
+</div>
+<div class="bar">
+  <h1>Invoice Maker</h1>
+  <button class="tab active" data-tab="Invoice">Invoice</button>
+  <button class="tab" data-tab="Products">Products</button>
+  <button class="tab" data-tab="Parties">Parties</button>
+  <span style="flex:1"></span>
+  <button class="sec" id="logoutBtn">Log out</button>
+  <button class="sec invOnly" id="newBtn">New invoice</button>
+  <button class="invOnly" id="genBtn">Generate invoice</button>
+</div>
+
+<div class="wrap">
+  <div id="tabProducts" hidden>
+  <div class="hist noprint" id="prodSec" style="margin:0 0 20px">
+    <h2>Products</h2>
+    <div class="pform">
+      <div style="flex:2"><label for="pName">Product name</label><input type="text" id="pName" placeholder="Product name"></div>
+      <div><label for="pHsn">HSN code</label><input type="text" id="pHsn" inputmode="numeric" maxlength="8" placeholder="HSN"></div>
+      <div><label for="pGst">GST %</label><select id="pGst"><option value="0">0%</option><option value="5">5%</option><option value="12">12%</option><option value="18">18%</option></select></div>
+      <div><label for="pMou">MOU</label><input type="text" id="pMou" placeholder="TIN / KG"></div>
+      <div class="pbtns"><button id="pSave">Add product</button><button class="sec" id="pCancel" style="display:none">Cancel</button></div>
+    </div>
+    <div class="errmsg" id="pErr"></div>
+    <table id="ptbl"><thead><tr><th>Product</th><th>HSN</th><th>GST%</th><th>MOU</th><th></th></tr></thead><tbody></tbody></table>
+  </div>
+  </div>
+  <div id="tabParties" hidden>
+  <div class="hist noprint" style="margin:0 0 20px">
+    <h2>Parties (customers)</h2>
+    <div class="pform">
+      <div style="flex:2"><label for="paName">Party name</label><input type="text" id="paName" placeholder="Party name"></div>
+      <div style="flex:1.3"><label for="paGst">GSTIN (optional)</label><input type="text" id="paGst" maxlength="15" placeholder="15-character GSTIN"></div>
+    </div>
+    <div class="pform" style="margin-top:10px">
+      <div style="flex:3"><label for="paAddr">Address (building, street, area)</label><input type="text" id="paAddr" placeholder="Address line"></div>
+    </div>
+    <div class="pform" style="margin-top:10px">
+      <div><label for="paCity">City</label><input type="text" id="paCity" placeholder="City"></div>
+      <div><label for="paState">State</label><select id="paState"></select></div>
+      <div><label for="paCountry">Country</label><input type="text" id="paCountry" value="India"></div>
+      <div style="flex:.7"><label for="paPin">ZIP / PIN code</label><input type="text" id="paPin" maxlength="10" placeholder="PIN"></div>
+      <div class="pbtns"><button id="paSave">Add party</button><button class="sec" id="paCancel" style="display:none">Cancel</button></div>
+    </div>
+    <div class="errmsg" id="paErr"></div>
+    <table id="paTbl"><thead><tr><th>Party</th><th>GSTIN</th><th>City</th><th>State</th><th>Country</th><th>PIN</th><th></th></tr></thead><tbody></tbody></table>
+  </div>
+  </div>
+  <datalist id="plist"></datalist>
+
+  <div id="tabInvoice">
+  <div class="sheet" id="sheet">
+    <!-- company -->
+    <div class="co">
+      <div class="logoBox">
+        <img id="logoImg" alt="Logo" style="display:none">
+        <div class="noprint"><button class="sec mini" id="logoUp">Upload logo</button><button class="sec mini" id="logoRm" style="display:none">Remove</button></div>
+        <input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp" hidden>
+      </div>
+      <input type="text" class="name" id="seller" placeholder="Your company name">
+      <textarea class="addr" id="cAddr" rows="2" placeholder="Company address"></textarea>
+      <div class="line">
+        <span>Mobile: <input type="text" id="cMobile" inputmode="numeric" maxlength="10" placeholder="10-digit mobile"></span>
+        <span>GST No.: <input type="text" id="cGst" maxlength="15" placeholder="15-character GSTIN"></span>
+        <span>State: <select id="cState"></select></span>
+      </div>
+      <label class="remember"><input type="checkbox" id="remember"> Save company details (name, address, mobile, GST) for future invoices</label>
+    </div>
+
+    <!-- party + invoice info -->
+    <div class="top">
+      <div class="party">
+        <div class="pn">
+          <b>Party Name :</b>
+          <select id="partySel"></select>
+          <div id="partyInfo"></div>
+        </div>
+        <div class="pg"><b>GST :</b> <span id="partyGstShow"></span></div>
+      </div>
+      <div class="inv">
+        <div class="tag">TAX INVOICE</div>
+        <div class="meta">
+          <b>INVOICE NO. :</b><span id="invNo"></span>
+          <b>DATE :</b><span id="invDate"></span>
+          <b>VEHICLE NO. :</b><input type="text" id="vehicle" maxlength="15" placeholder="GJ00XX0000">
+        </div>
+      </div>
+    </div>
+
+    <!-- items -->
+    <table id="tbl">
+      <thead>
+        <tr>
+          <th style="width:42px">Sr.</th>
+          <th>Description of Goods</th>
+          <th style="width:100px">HSN Code</th>
+          <th style="width:80px">GST%</th>
+          <th style="width:80px">QTY.</th>
+          <th style="width:80px">MOU</th>
+          <th style="width:100px">Rate</th>
+          <th style="width:120px">Amount</th>
+          <th class="noprint" style="width:36px"></th>
+        </tr>
+      </thead>
+      <tbody id="body"></tbody>
+      <tbody id="fill"></tbody>
+    </table>
+    <button class="sec add" id="addBtn">+ Add product</button>
+    <div class="taxsel">Tax type:
+      <select id="taxType"><option value="auto">Auto (from states)</option><option value="intra">CGST + SGST</option><option value="inter">IGST</option></select> <small id="taxNote"></small>
+    </div>
+    <div class="errmsg" id="err"></div>
+
+    <div class="totrow">
+      <div>TOTAL QTY. : <span id="tQty">0</span></div>
+      <div>BASIC VALUE : <span id="tBasic">0.00</span></div>
+    </div>
+
+    <!-- bottom -->
+    <div class="bottom">
+      <div class="bleft">
+        <div class="bl-remark">
+          <label for="remark"><i>Remark</i></label>
+          <textarea id="remark" rows="2" placeholder="Remark (optional)"></textarea>
+          <div style="margin-top:8px;font-weight:bold;font-style:italic;font-size:13px">AMOUNT IN WORD</div>
+          <div class="w" id="words"></div>
+        </div>
+        <div class="bank">
+          <span>A/C. NAME :</span><input type="text" id="bAcName" placeholder="Account name">
+          <span>BANK NAME :</span><input type="text" id="bBank" placeholder="Bank name">
+          <span>ACCOUNT NO. :</span><input type="text" id="bAcNo" placeholder="Account number">
+          <span>IFSC CODE :</span><input type="text" id="bIfsc" maxlength="11" placeholder="IFSC">
+          <span>BRANCH NAME :</span><input type="text" id="bBranch" placeholder="Branch">
+          <label class="remember" style="grid-column:1/-1;justify-content:flex-start"><input type="checkbox" id="saveBank"> Save these bank details for all future invoices</label>
+        </div>
+      </div>
+      <div class="bright">
+        <div class="tx">
+          <span>CGST :</span><span id="tCgst"></span>
+          <span id="lblSgst">SGST :</span><span id="tSgst"></span>
+          <span>IGST :</span><span id="tIgst"></span>
+          <span>ROUND OFF :</span><span id="tRound">0.00</span>
+          <span class="net">NET TOTAL :</span><span class="net" id="tNet">0</span>
+        </div>
+        <div class="sign">
+          <span id="signName"></span>
+          <div class="sigbox">
+            <img id="signImg" alt="Signature" style="display:none">
+            <div class="noprint"><button class="sec mini" id="signUp">Upload signature</button><button class="sec mini" id="signRm" style="display:none">Remove</button></div>
+            <input type="file" id="signFile" accept="image/png,image/jpeg,image/webp" hidden>
+          </div>
+          <i>Authorised Sign.</i>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="hist">
+    <h2>Saved invoices</h2>
+    <table id="hist"><thead><tr><th>No.</th><th>Date</th><th>Party</th><th style="text-align:right">Total</th><th></th></tr></thead><tbody></tbody></table>
+  </div>
+  </div>
+</div>
+
+<script>
+/* Sign-in gate. Only a salted SHA-256 hash is stored here, never the password itself.
+   NOTE: this is a client-side gate. It keeps casual visitors out but is not server security. */
+(() => {
+  const SALT = '882f9c7f0eb5ab4b', HASH = 'cd5aaf41f019c50f21c7ec01cc707e421f6272524cea1755db21d851cfe48200';
+  const K = new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
+  const rr = (x, k) => (x >>> k) | (x << (32 - k));
+  function sha256(str) {
+    const bytes = new TextEncoder().encode(str), len = bytes.length, n = ((len + 9 + 63) >> 6) << 6;
+    const m = new Uint8Array(n); m.set(bytes); m[len] = 0x80;
+    const dv = new DataView(m.buffer); dv.setUint32(n - 4, (len * 8) >>> 0); dv.setUint32(n - 8, Math.floor(len * 8 / 4294967296));
+    const H = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19], w = new Uint32Array(64);
+    for (let o = 0; o < n; o += 64) {
+      for (let i = 0; i < 16; i++) w[i] = dv.getUint32(o + i * 4);
+      for (let i = 16; i < 64; i++) { const x = w[i-15], y = w[i-2]; w[i] = (w[i-16] + (rr(x,7) ^ rr(x,18) ^ (x >>> 3)) + w[i-7] + (rr(y,17) ^ rr(y,19) ^ (y >>> 10))) >>> 0; }
+      let [a,b,c,d,e,f,g,h] = H;
+      for (let i = 0; i < 64; i++) {
+        const t1 = (h + (rr(e,6) ^ rr(e,11) ^ rr(e,25)) + ((e & f) ^ (~e & g)) + K[i] + w[i]) >>> 0;
+        const t2 = ((rr(a,2) ^ rr(a,13) ^ rr(a,22)) + ((a & b) ^ (a & c) ^ (b & c))) >>> 0;
+        h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+      }
+      [a,b,c,d,e,f,g,h].forEach((v, i) => H[i] = (H[i] + v) >>> 0);
+    }
+    return H.map(x => x.toString(16).padStart(8, '0')).join('');
+  }
+  window.__sha256 = sha256;
+  const unlock = () => { document.body.classList.remove('locked'); document.getElementById('lock').style.display = 'none'; };
+  if (sessionStorage.getItem('inv_auth') === '1') unlock();
+  let fails = 0;
+  document.getElementById('lockForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const id = document.getElementById('lockId').value.trim().toLowerCase(), pw = document.getElementById('lockPw').value;
+    const msg = document.getElementById('lockMsg');
+    if (sha256(SALT + '|' + id + '|' + pw) === HASH) { sessionStorage.setItem('inv_auth', '1'); unlock(); }
+    else { fails++; msg.textContent = 'Wrong ID or password.'; document.getElementById('lockPw').value = ''; document.querySelector('#lockForm button').disabled = true; setTimeout(() => { document.querySelector('#lockForm button').disabled = false; }, Math.min(1000 * fails, 8000)); }
+  });
+  document.getElementById('logoutBtn').addEventListener('click', () => { sessionStorage.removeItem('inv_auth'); location.reload(); });
+})();
+</script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const KEY_BANK = 'inv_bank', KEY_COMPANY = 'inv_company', KEY_SEQ = 'inv_last_no', KEY_LIST = 'inv_list', KEY_PROD = 'inv_products';
+  const QTY_RE = /^\d+$/;                      // whole numbers only
+  const PRICE_RE = /^\d+(\.\d{1,2})?$/;         // number, up to 2 decimals
+  const HSN_RE = /^(\d{4}|\d{6}|\d{8})$/;       // 4, 6 or 8 digits
+  const HSN_MSG = 'HSN code must be 4, 6 or 8 digits.';
+  const GST_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/; // 15-char GSTIN
+  const MOB_RE = /^\d{10}$/;
+
+  const CO = ['seller','cAddr','cMobile','cGst','cState'];   // saved company fields
+  const BANK = ['bAcName','bBank','bAcNo','bIfsc','bBranch'];      // saved bank fields
+  const DOC = ['vehicle','remark'];                          // per-invoice fields
+  const UPPER = ['cGst','bIfsc','vehicle'];
+  const ALL = CO.concat(BANK, DOC);
+
+  const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+  const nextNo = () => (parseInt(localStorage.getItem(KEY_SEQ) || '0', 10) + 1);
+  const today = () => { const d = new Date(); return [String(d.getDate()).padStart(2,'0'), String(d.getMonth()+1).padStart(2,'0'), d.getFullYear()].join('-'); };
+  const money = n => n.toLocaleString('en-IN', { minimumFractionDigits:2, maximumFractionDigits:2 });
+  const r2 = n => Math.round(n * 100) / 100;
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  // number to words (Indian system)
+  const ONES = ['','One','Two','Three','Four','Five','Six','Seven','Eight','Nine','Ten','Eleven','Twelve','Thirteen','Fourteen','Fifteen','Sixteen','Seventeen','Eighteen','Nineteen'];
+  const TENS = ['','','Twenty','Thirty','Forty','Fifty','Sixty','Seventy','Eighty','Ninety'];
+  const two = n => n < 20 ? ONES[n] : TENS[Math.floor(n/10)] + (n % 10 ? ' ' + ONES[n % 10] : '');
+  const three = n => [n >= 100 ? ONES[Math.floor(n/100)] + ' Hundred' : '', n % 100 ? two(n % 100) : ''].filter(Boolean).join(' ');
+  function words(n) {
+    n = Math.round(n);
+    if (n <= 0) return '';
+    const parts = [], cr = Math.floor(n / 1e7), la = Math.floor(n / 1e5) % 100, th = Math.floor(n / 1e3) % 100, rest = n % 1000;
+    if (cr) parts.push(three(cr) + ' Crore');
+    if (la) parts.push(two(la) + ' Lakh');
+    if (th) parts.push(two(th) + ' Thousand');
+    if (rest) parts.push(three(rest));
+    return parts.join(' ') + ' Rupees Only';
+  }
+
+  // GST state codes. UTs without a legislature charge UTGST instead of SGST.
+  const STATES = [['01','Jammu & Kashmir'],['02','Himachal Pradesh'],['03','Punjab'],['04','Chandigarh'],['05','Uttarakhand'],['06','Haryana'],['07','Delhi'],['08','Rajasthan'],['09','Uttar Pradesh'],['10','Bihar'],['11','Sikkim'],['12','Arunachal Pradesh'],['13','Nagaland'],['14','Manipur'],['15','Mizoram'],['16','Tripura'],['17','Meghalaya'],['18','Assam'],['19','West Bengal'],['20','Jharkhand'],['21','Odisha'],['22','Chhattisgarh'],['23','Madhya Pradesh'],['24','Gujarat'],['26','Dadra & Nagar Haveli and Daman & Diu'],['27','Maharashtra'],['29','Karnataka'],['30','Goa'],['31','Lakshadweep'],['32','Kerala'],['33','Tamil Nadu'],['34','Puducherry'],['35','Andaman & Nicobar Islands'],['36','Telangana'],['37','Andhra Pradesh'],['38','Ladakh'],['97','Other Territory']];
+  const UTGST = ['04','26','31','35','38','97'];
+  const stName = c => (STATES.find(x => x[0] === c) || [])[1] || '';
+  const stOptions = '<option value="">Select state</option>' + STATES.map(x => `<option value="${x[0]}">${x[1]} (${x[0]})</option>`).join('');
+  $('cState').innerHTML = stOptions; $('paState').innerHTML = stOptions;
+
+  let curParty = null; // party chosen for the current invoice (a copy is saved with the invoice)
+  let viewing = null; // saved invoice being viewed, or null for new
+
+  /* ---------- rows ---------- */
+  function rowHtml() {
+    return `<tr>
+      <td class="sr"></td>
+      <td><input type="text" class="p" autocomplete="off" placeholder="Description of goods"></td>
+      <td><input type="text" class="h" inputmode="numeric" maxlength="8" placeholder="HSN"></td>
+      <td><select class="g"><option value="0">0%</option><option value="5">5%</option><option value="12">12%</option><option value="18">18%</option></select></td>
+      <td><input type="text" class="q" inputmode="numeric" placeholder="0"></td>
+      <td><input type="text" class="u" placeholder="TIN / KG"></td>
+      <td><input type="text" class="r" inputmode="decimal" placeholder="0.00"></td>
+      <td class="amt">0.00</td>
+      <td class="noprint"><button class="del" title="Remove">&times;</button></td>
+    </tr>`;
+  }
+  function addRow() { $('body').insertAdjacentHTML('beforeend', rowHtml()); renumber(); }
+  function renumber() {
+    [...$('body').rows].forEach((r,i) => r.cells[0].textContent = i+1);
+    const n = Math.max(0, 12 - $('body').rows.length);
+    [...$('body').rows].forEach((r,i) => r.classList.toggle('alt', i % 2 === 1));
+    const base = $('body').rows.length;
+    $('fill').innerHTML = Array.from({ length: n }, (_, i) => `<tr class="fill${(base + i) % 2 ? ' alt' : ''}"><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td class="noprint"></td></tr>`).join('');
+  }
+
+  // live input filtering
+  const filterQty = el => { el.value = el.value.replace(/\D/g, ''); };
+  function filterPrice(el) {
+    let v = el.value.replace(/[^\d.]/g, '');
+    const i = v.indexOf('.');
+    if (i >= 0) v = v.slice(0, i+1) + v.slice(i+1).replace(/\./g, '').slice(0, 2);
+    el.value = v;
+  }
+
+  /* ---------- totals ---------- */
+  function recalc() {
+    let qty = 0, basic = 0, gst = 0;
+    [...$('body').rows].forEach(r => {
+      const q = r.querySelector('.q').value, p = r.querySelector('.r').value;
+      const qn = QTY_RE.test(q) ? +q : 0, pn = PRICE_RE.test(p) ? +p : 0;
+      const gn = +r.querySelector('.g').value || 0;
+      const amt = r2(qn * pn);
+      r.querySelector('.amt').textContent = money(amt);
+      qty += qn; basic += amt; gst += amt * gn / 100;
+    });
+    basic = r2(basic); gst = r2(gst);
+    const ti = taxInfo(), inter = ti.inter;
+    $('taxNote').textContent = ti.note;
+    $('lblSgst').textContent = (ti.ut ? 'UTGST' : 'SGST') + ' :';
+    const cgst = inter ? 0 : r2(gst / 2), sgst = inter ? 0 : r2(gst - cgst), igst = inter ? gst : 0;
+    const exact = r2(basic + gst), net = Math.round(exact), round = r2(net - exact);
+    $('tQty').textContent = qty;
+    $('tBasic').textContent = money(basic);
+    $('tCgst').textContent = inter ? '' : money(cgst);
+    $('tSgst').textContent = inter ? '' : money(sgst);
+    $('tIgst').textContent = inter ? money(igst) : '';
+    $('tRound').textContent = money(round);
+    $('tNet').textContent = net.toLocaleString('en-IN');
+    $('words').textContent = words(net);
+    return { qty, basic, gst, cgst, sgst, igst, round, net };
+  }
+
+  /* ---------- validation ---------- */
+  function validate() {
+    document.querySelectorAll('.bad').forEach(e => e.classList.remove('bad'));
+    const errs = [];
+    const bad = (el, msg) => { el.classList.add('bad'); if (!errs.includes(msg)) errs.push(msg); };
+    if (!$('seller').value.trim()) bad($('seller'), 'Enter your company name.');
+    if ($('cMobile').value && !MOB_RE.test($('cMobile').value)) bad($('cMobile'), 'Mobile number must be 10 digits.');
+    if ($('cGst').value && !GST_RE.test($('cGst').value)) bad($('cGst'), 'Your GST number must be a valid 15-character GSTIN.');
+    if (!$('cState').value) bad($('cState'), 'Select your company state (needed to decide CGST/SGST/IGST).');
+    else if ($('cGst').value && $('cGst').value.slice(0,2) !== $('cState').value) bad($('cGst'), 'Your GST number does not match the selected state.');
+    if (!curParty) bad($('partySel'), 'Select a party (add parties in the Parties tab).');
+    const rows = [...$('body').rows];
+    if (!rows.length) errs.push('Add at least one product.');
+    rows.forEach(r => {
+      const p = r.querySelector('.p'), q = r.querySelector('.q'), pr = r.querySelector('.r'), h = r.querySelector('.h');
+      if (!p.value.trim()) bad(p, 'Description of goods is required.');
+      if (h.value && !HSN_RE.test(h.value)) bad(h, HSN_MSG);
+      if (!QTY_RE.test(q.value)) bad(q, 'Quantity must be a whole number.');
+      else if (+q.value === 0) bad(q, 'Quantity must be greater than 0.');
+      if (!PRICE_RE.test(pr.value)) bad(pr, 'Rate must be a number (decimals allowed, max 2 places).');
+    });
+    $('err').textContent = errs.join(' ');
+    return !errs.length;
+  }
+
+  /* ---------- form state ---------- */
+  function setLocked(lock) {
+    ALL.forEach(id => $(id).readOnly = lock);
+    $('taxType').disabled = lock; $('partySel').disabled = lock; $('cState').disabled = lock; $('remember').disabled = lock; $('saveBank').disabled = lock;
+  }
+  function resetForm() {
+    viewing = null;
+    setLocked(false);
+    ALL.forEach(id => $(id).value = '');
+    const saved = load(KEY_COMPANY, null);
+    $('remember').checked = !!saved;
+    if (saved) CO.forEach(id => $(id).value = saved[id] || '');
+    const bank = load(KEY_BANK, null);
+    $('saveBank').checked = !!bank;
+    if (bank) BANK.forEach(id => $(id).value = bank[id] || '');
+    $('taxType').value = 'auto';
+    curParty = null; renderPartySelect(); renderPartyInfo(null);
+    $('body').innerHTML = ''; addRow();
+    $('invNo').textContent = nextNo();
+    $('invDate').textContent = today();
+    $('err').textContent = '';
+    $('genBtn').textContent = 'Generate invoice';
+    syncSign(); recalc();
+  }
+  const syncSign = () => { $('signName').textContent = $('seller').value; };
+
+  function snapshot() {
+    const f = {}; ALL.forEach(id => f[id] = $(id).value.trim());
+    const items = [...$('body').rows].map(r => ({
+      product: r.querySelector('.p').value.trim(),
+      hsn: r.querySelector('.h').value.trim(),
+      gst: +r.querySelector('.g').value,
+      qty: +r.querySelector('.q').value,
+      mou: r.querySelector('.u').value.trim(),
+      rate: +r.querySelector('.r').value
+    }));
+    const t = recalc();
+    return { no: nextNo(), date: today(), f, party: curParty ? curParty.name : '', partyObj: curParty, taxType: $('taxType').value, items, qty: t.qty, basic: t.basic, gst: t.gst, round: t.round, total: t.net };
+  }
+
+  function showInvoice(inv) {
+    viewing = inv;
+    const f = inv.f || { seller: inv.seller, party: inv.party, addr: inv.addr };
+    ALL.forEach(id => $(id).value = f[id] || '');
+    $('taxType').value = inv.taxType || 'intra';
+    curParty = inv.partyObj || { name: f.party || inv.party || '', addr: f.addr || '', gstin: f.partyGst || '', city: '', state: '', country: 'India', pin: '' };
+    renderPartySelect(null, curParty.name); renderPartyInfo(curParty);
+    setLocked(true);
+    $('body').innerHTML = '';
+    inv.items.forEach(it => {
+      addRow();
+      const r = $('body').lastElementChild;
+      r.querySelector('.p').value = it.product; r.querySelector('.h').value = it.hsn || '';
+      r.querySelector('.g').value = String(it.gst || 0); r.querySelector('.q').value = it.qty;
+      r.querySelector('.u').value = it.mou ?? it.unit ?? ''; r.querySelector('.r').value = it.rate;
+      r.querySelectorAll('input').forEach(i => i.readOnly = true);
+      r.querySelectorAll('select').forEach(i => i.disabled = true);
+    });
+    $('invNo').textContent = inv.no; $('invDate').textContent = inv.date;
+    $('genBtn').textContent = 'Print';
+    $('err').textContent = 'Viewing saved invoice #' + inv.no + ' (read-only). Click "New invoice" to create another.';
+    syncSign(); recalc();
+  }
+
+  function renderHist() {
+    const list = load(KEY_LIST, []).slice().reverse();
+    $('hist').tBodies[0].innerHTML = list.length ? list.map(i =>
+      `<tr><td>${i.no}</td><td>${i.date}</td><td>${esc(i.party)}</td><td style="text-align:right">${money(i.total)}</td><td><button class="sec" data-no="${i.no}">Open</button></td></tr>`
+    ).join('') : '<tr><td colspan="5" style="color:#777">None yet.</td></tr>';
+  }
+
+  /* ---------- product master ---------- */
+  let products = load(KEY_PROD, []);
+  let editIdx = -1;
+  const findProd = n => products.find(x => x.name.toLowerCase() === n.trim().toLowerCase());
+  function renderProducts() {
+    $('ptbl').tBodies[0].innerHTML = products.length ? products.map((x,i) =>
+      `<tr><td>${esc(x.name)}</td><td>${esc(x.hsn)}</td><td>${x.gst}%</td><td>${esc(x.mou)}</td><td style="text-align:right;white-space:nowrap"><button class="sec" data-edit="${i}">Edit</button> <button class="del" data-del="${i}" title="Delete">&times;</button></td></tr>`
+    ).join('') : '<tr><td colspan="5" style="color:#777">No products yet.</td></tr>';
+    $('plist').innerHTML = products.map(x => `<option value="${esc(x.name)}">`).join('');
+  }
+  function resetPForm() {
+    editIdx = -1;
+    ['pName','pHsn','pMou'].forEach(id => { $(id).value = ''; $(id).classList.remove('bad'); });
+    $('pGst').value = '0'; $('pSave').textContent = 'Add product'; $('pCancel').style.display = 'none'; $('pErr').textContent = '';
+  }
+  $('pHsn').addEventListener('input', e => { filterQty(e.target); e.target.classList.remove('bad'); });
+  $('pName').addEventListener('input', e => e.target.classList.remove('bad'));
+  $('pSave').onclick = () => {
+    const name = $('pName').value.trim();
+    $('pName').classList.remove('bad'); $('pHsn').classList.remove('bad');
+    if (!name) { $('pName').classList.add('bad'); $('pErr').textContent = 'Product name is required.'; return; }
+    if ($('pHsn').value && !HSN_RE.test($('pHsn').value)) { $('pHsn').classList.add('bad'); $('pErr').textContent = HSN_MSG; return; }
+    const dup = findProd(name);
+    if (dup && products.indexOf(dup) !== editIdx) { $('pName').classList.add('bad'); $('pErr').textContent = 'This product already exists.'; return; }
+    const item = { name, hsn: $('pHsn').value.trim(), gst: +$('pGst').value, mou: $('pMou').value.trim() };
+    if (editIdx >= 0) products[editIdx] = item; else products.push(item);
+    localStorage.setItem(KEY_PROD, JSON.stringify(products));
+    renderProducts(); resetPForm();
+  };
+  $('pCancel').onclick = resetPForm;
+  $('ptbl').addEventListener('click', e => {
+    const d = e.target.dataset;
+    if (d.del !== undefined) {
+      products.splice(+d.del, 1);
+      localStorage.setItem(KEY_PROD, JSON.stringify(products));
+      renderProducts(); resetPForm();
+    } else if (d.edit !== undefined) {
+      const x = products[+d.edit]; editIdx = +d.edit;
+      $('pName').value = x.name; $('pHsn').value = x.hsn; $('pGst').value = String(x.gst); $('pMou').value = x.mou;
+      $('pSave').textContent = 'Update product'; $('pCancel').style.display = ''; $('pErr').textContent = '';
+      $('pName').focus();
+    }
+  });
+
+  /* ---------- logo & signature (stored in this browser, downscaled) ---------- */
+  const IMG = {
+    logo: { key: 'inv_logo', img: 'logoImg', up: 'logoUp', rm: 'logoRm', file: 'logoFile', max: [360, 240], label: 'logo' },
+    sign: { key: 'inv_sign', img: 'signImg', up: 'signUp', rm: 'signRm', file: 'signFile', max: [400, 160], label: 'signature' }
+  };
+  function refreshImg(k) {
+    const c = IMG[k], data = localStorage.getItem(c.key);
+    $(c.img).src = data || ''; $(c.img).style.display = data ? '' : 'none';
+    $(c.rm).style.display = data ? '' : 'none';
+    $(c.up).textContent = (data ? 'Change ' : 'Upload ') + c.label;
+  }
+  function processImage(k, file) {
+    const c = IMG[k];
+    if (!/^image\/(png|jpeg|webp)$/.test(file.type)) { $('err').textContent = 'Choose a PNG, JPG or WebP image for the ' + c.label + '.'; return; }
+    if (file.size > 5 * 1024 * 1024) { $('err').textContent = 'The ' + c.label + ' image is too large (max 5 MB).'; return; }
+    const url = URL.createObjectURL(file), im = new Image();
+    im.onload = () => {
+      const f = Math.min(1, c.max[0] / im.width, c.max[1] / im.height);
+      const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(im.width * f)); cv.height = Math.max(1, Math.round(im.height * f));
+      cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(url);
+      try { localStorage.setItem(c.key, cv.toDataURL(file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png', 0.92)); $('err').textContent = ''; }
+      catch { $('err').textContent = 'Could not save the ' + c.label + ': browser storage is full.'; }
+      refreshImg(k);
+    };
+    im.onerror = () => { URL.revokeObjectURL(url); $('err').textContent = 'That file could not be read as an image.'; };
+    im.src = url;
+  }
+  Object.keys(IMG).forEach(k => {
+    const c = IMG[k];
+    $(c.up).onclick = () => $(c.file).click();
+    $(c.file).onchange = e => { const f = e.target.files[0]; if (f) processImage(k, f); e.target.value = ''; };
+    $(c.rm).onclick = () => { localStorage.removeItem(c.key); refreshImg(k); };
+    refreshImg(k);
+  });
+
+  /* ---------- parties ---------- */
+  const KEY_PARTY = 'inv_parties';
+  let parties = load(KEY_PARTY, []);
+  let paEdit = -1;
+  const isIndia = c => String(c || '').trim().toLowerCase() === 'india';
+  const partyLines = p => [p.addr, [p.city, p.state ? stName(p.state) : ''].filter(Boolean).join(', ') + (p.pin ? ' - ' + p.pin : ''), p.country].filter(x => x && x.trim());
+
+  function taxInfo() {
+    const mode = $('taxType').value, sup = $('cState').value, p = curParty;
+    let inter = false, note = '';
+    if (mode === 'inter') { inter = true; note = 'IGST (set manually)'; }
+    else if (mode === 'intra') note = 'CGST + SGST (set manually)';
+    else if (!p) note = 'Select a party to decide the tax.';
+    else if (!isIndia(p.country)) { inter = true; note = 'Party is outside India (export): IGST.'; }
+    else if (!sup || !p.state) note = 'Select the states to decide the tax.';
+    else if (sup === p.state) note = stName(sup) + ' to ' + stName(p.state) + ': same state, so CGST + SGST.';
+    else { inter = true; note = stName(sup) + ' to ' + stName(p.state) + ': different states, so IGST.'; }
+    return { inter, note, ut: !inter && UTGST.includes(sup) };
+  }
+  function renderPartyInfo(p) {
+    $('partyInfo').innerHTML = p ? partyLines(p).map(esc).join('<br>') : '';
+    $('partyGstShow').textContent = p ? [p.gstin, p.state ? p.state + ' ' + stName(p.state).toUpperCase() : ''].filter(Boolean).join('     ') : '';
+  }
+  function renderPartySelect(selId, viewName) {
+    if (viewName !== undefined) { $('partySel').innerHTML = `<option>${esc(viewName)}</option>`; return; }
+    const keep = selId !== undefined ? selId : (curParty ? curParty.id : '');
+    $('partySel').innerHTML = '<option value="">Select party</option>' + parties.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
+    $('partySel').value = parties.some(x => x.id === keep) ? keep : '';
+  }
+  $('partySel').addEventListener('change', e => {
+    if (viewing) return;
+    curParty = parties.find(x => x.id === e.target.value) || null;
+    e.target.classList.remove('bad');
+    renderPartyInfo(curParty); recalc();
+  });
+  function renderParties() {
+    $('paTbl').tBodies[0].innerHTML = parties.length ? parties.map((x,i) =>
+      `<tr><td>${esc(x.name)}</td><td>${esc(x.gstin)}</td><td>${esc(x.city)}</td><td>${esc(stName(x.state))}</td><td>${esc(x.country)}</td><td>${esc(x.pin)}</td><td style="text-align:right;white-space:nowrap"><button class="sec" data-edit="${i}">Edit</button> <button class="del" data-del="${i}" title="Delete">&times;</button></td></tr>`
+    ).join('') : '<tr><td colspan="7" style="color:#777">No parties yet.</td></tr>';
+    if (!viewing) renderPartySelect();
+  }
+  function resetPaForm() {
+    paEdit = -1;
+    ['paName','paGst','paAddr','paCity','paPin'].forEach(id => $(id).value = '');
+    $('paState').value = ''; $('paCountry').value = 'India';
+    document.querySelectorAll('#tabParties .bad').forEach(e => e.classList.remove('bad'));
+    $('paSave').textContent = 'Add party'; $('paCancel').style.display = 'none'; $('paErr').textContent = '';
+  }
+  ['paName','paGst','paAddr','paCity','paState','paCountry','paPin'].forEach(id => $(id).addEventListener('input', e => {
+    const el = e.target; el.classList.remove('bad');
+    if (id === 'paGst') el.value = el.value.toUpperCase();
+    if (id === 'paPin' && isIndia($('paCountry').value)) filterQty(el);
+  }));
+  $('paSave').onclick = () => {
+    document.querySelectorAll('#tabParties .bad').forEach(e => e.classList.remove('bad'));
+    const v = id => $(id).value.trim();
+    const errs = [], bad = (id, m) => { $(id).classList.add('bad'); if (!errs.includes(m)) errs.push(m); };
+    const india = isIndia(v('paCountry'));
+    if (!v('paName')) bad('paName', 'Party name is required.');
+    else { const d = parties.findIndex(x => x.name.toLowerCase() === v('paName').toLowerCase()); if (d >= 0 && d !== paEdit) bad('paName', 'This party already exists.'); }
+    if (!v('paAddr')) bad('paAddr', 'Address is required.');
+    if (!v('paCity')) bad('paCity', 'City is required.');
+    if (!v('paCountry')) bad('paCountry', 'Country is required.');
+    if (india && !$('paState').value) bad('paState', 'State is required for Indian parties.');
+    if (india && !/^\d{6}$/.test(v('paPin'))) bad('paPin', 'PIN code must be 6 digits.');
+    if (!india && v('paPin') && !/^[A-Za-z0-9 -]{3,10}$/.test(v('paPin'))) bad('paPin', 'ZIP code must be 3 to 10 letters or digits.');
+    if (v('paGst')) {
+      if (!GST_RE.test(v('paGst'))) bad('paGst', 'GSTIN must be a valid 15-character GSTIN.');
+      else if (india && $('paState').value && v('paGst').slice(0,2) !== $('paState').value) bad('paGst', 'GSTIN state code does not match the selected state.');
+    }
+    $('paErr').textContent = errs.join(' ');
+    if (errs.length) return;
+    const item = { id: paEdit >= 0 ? parties[paEdit].id : 'p' + Date.now() + Math.random().toString(36).slice(2, 6),
+      name: v('paName'), gstin: v('paGst'), addr: v('paAddr'), city: v('paCity'), state: india ? $('paState').value : '', country: india ? 'India' : v('paCountry'), pin: v('paPin') };
+    if (paEdit >= 0) parties[paEdit] = item; else parties.push(item);
+    localStorage.setItem(KEY_PARTY, JSON.stringify(parties));
+    if (curParty && curParty.id === item.id && !viewing) { curParty = item; renderPartyInfo(item); recalc(); }
+    renderParties(); resetPaForm();
+  };
+  $('paCancel').onclick = resetPaForm;
+  $('paTbl').addEventListener('click', e => {
+    const d = e.target.dataset;
+    if (d.del !== undefined) {
+      const gone = parties.splice(+d.del, 1)[0];
+      localStorage.setItem(KEY_PARTY, JSON.stringify(parties));
+      if (curParty && gone && curParty.id === gone.id && !viewing) { curParty = null; renderPartyInfo(null); recalc(); }
+      renderParties(); resetPaForm();
+    } else if (d.edit !== undefined) {
+      const x = parties[+d.edit]; paEdit = +d.edit;
+      $('paName').value = x.name; $('paGst').value = x.gstin; $('paAddr').value = x.addr; $('paCity').value = x.city;
+      $('paState').value = x.state; $('paCountry').value = x.country; $('paPin').value = x.pin;
+      $('paSave').textContent = 'Update party'; $('paCancel').style.display = ''; $('paErr').textContent = '';
+      $('paName').focus();
+    }
+  });
+
+  /* ---------- product picker (dropdown under Description of Goods) ---------- */
+  const dd = document.createElement('div'); dd.id = 'dd'; document.body.appendChild(dd);
+  let ddInput = null, ddList = [], ddAct = -1;
+  function applyProduct(r, x) {
+    r.querySelector('.p').value = x.name; r.querySelector('.h').value = x.hsn;
+    r.querySelector('.g').value = String(x.gst); r.querySelector('.u').value = x.mou;
+    r.querySelector('.p').classList.remove('bad'); recalc();
+  }
+  function hideDD() { dd.style.display = 'none'; ddInput = null; ddAct = -1; }
+  function showDD(input) {
+    if (viewing || input.readOnly) return hideDD();
+    ddInput = input; ddAct = -1;
+    const q = input.value.trim().toLowerCase();
+    ddList = products.filter(x => x.name.toLowerCase().includes(q));
+    dd.innerHTML = !products.length ? '<div class="none">No products yet. Add them in the Products tab.</div>'
+      : !ddList.length ? '<div class="none">No matching product. You can still type any description.</div>'
+      : ddList.map((x,i) => `<div data-i="${i}">${esc(x.name)}<small>HSN ${esc(x.hsn || '-')} · GST ${x.gst}% · ${esc(x.mou || '-')}</small></div>`).join('');
+    const b = input.getBoundingClientRect();
+    dd.style.left = b.left + 'px'; dd.style.top = (b.bottom + 2) + 'px'; dd.style.minWidth = Math.max(280, b.width) + 'px';
+    dd.style.display = 'block';
+  }
+  function pick(i) { const x = ddList[i]; if (x && ddInput) { applyProduct(ddInput.closest('tr'), x); hideDD(); } }
+  const markAct = () => [...dd.querySelectorAll('div[data-i]')].forEach((d,i) => { d.classList.toggle('act', i === ddAct); if (i === ddAct) d.scrollIntoView({ block:'nearest' }); });
+  dd.addEventListener('mousedown', e => { e.preventDefault(); const d = e.target.closest('div[data-i]'); if (d) pick(+d.dataset.i); });
+  $('body').addEventListener('focusin', e => { if (e.target.classList.contains('p')) showDD(e.target); });
+  $('body').addEventListener('click', e => { if (e.target.classList.contains('p') && dd.style.display === 'none') showDD(e.target); });
+  $('body').addEventListener('focusout', e => { if (e.target.classList.contains('p')) hideDD(); });
+  $('body').addEventListener('keydown', e => {
+    if (!e.target.classList.contains('p') || dd.style.display === 'none') return;
+    const n = ddList.length;
+    if (e.key === 'ArrowDown' && n) { e.preventDefault(); ddAct = (ddAct + 1) % n; markAct(); }
+    else if (e.key === 'ArrowUp' && n) { e.preventDefault(); ddAct = (ddAct - 1 + n) % n; markAct(); }
+    else if (e.key === 'Enter' && ddAct >= 0) { e.preventDefault(); pick(ddAct); }
+    else if (e.key === 'Escape') hideDD();
+  });
+  window.addEventListener('scroll', hideDD, true); window.addEventListener('resize', hideDD);
+
+  /* ---------- events ---------- */
+  $('body').addEventListener('change', e => {
+    const t = e.target;
+    if (t.classList.contains('g')) recalc();
+    if (t.classList.contains('p') && !viewing) {
+      const x = findProd(t.value), r = t.closest('tr');
+      if (x) applyProduct(r, x);
+    }
+  });
+  $('body').addEventListener('input', e => {
+    const t = e.target;
+    if (t.classList.contains('q') || t.classList.contains('h')) filterQty(t);
+    if (t.classList.contains('r')) filterPrice(t);
+    t.classList.remove('bad');
+    if (t.classList.contains('p')) showDD(t);
+    recalc();
+  });
+  $('body').addEventListener('click', e => {
+    if (!e.target.classList.contains('del') || viewing) return;
+    if ($('body').rows.length > 1) { e.target.closest('tr').remove(); renumber(); recalc(); }
+  });
+  $('taxType').addEventListener('change', recalc);
+  $('addBtn').onclick = () => { if (!viewing) addRow(); };
+  $('newBtn').onclick = resetForm;
+  $('genBtn').onclick = () => {
+    if (viewing) return window.print();
+    if (!validate()) return;
+    const inv = snapshot();
+    const list = load(KEY_LIST, []); list.push(inv);
+    localStorage.setItem(KEY_LIST, JSON.stringify(list));
+    localStorage.setItem(KEY_SEQ, inv.no);
+    renderHist();
+    showInvoice(inv);
+    window.print();
+  };
+  $('hist').addEventListener('click', e => {
+    const no = e.target.dataset.no; if (!no) return;
+    const inv = load(KEY_LIST, []).find(i => String(i.no) === no);
+    if (inv) { showInvoice(inv); scrollTo(0,0); }
+  });
+
+  // field behaviour: clear error, uppercase, digits-only mobile
+  const saveCompany = () => {
+    if (viewing) return;
+    if ($('remember').checked) { const o = {}; CO.forEach(id => o[id] = $(id).value.trim()); localStorage.setItem(KEY_COMPANY, JSON.stringify(o)); }
+    else localStorage.removeItem(KEY_COMPANY);
+  };
+  const saveBank = () => {
+    if (viewing) return;
+    if ($('saveBank').checked) { const o = {}; BANK.forEach(id => o[id] = $(id).value.trim()); localStorage.setItem(KEY_BANK, JSON.stringify(o)); }
+    else localStorage.removeItem(KEY_BANK);
+  };
+  ALL.forEach(id => $(id).addEventListener('input', e => {
+    const el = e.target;
+    if (UPPER.includes(id)) el.value = el.value.toUpperCase();
+    if (id === 'cMobile') filterQty(el);
+    el.classList.remove('bad');
+    if (id === 'seller') syncSign();
+    if (id === 'cState') recalc();
+    if (CO.includes(id)) saveCompany();
+    if (BANK.includes(id)) saveBank();
+  }));
+  $('remember').addEventListener('change', saveCompany);
+  $('saveBank').addEventListener('change', saveBank);
+
+  document.querySelectorAll('button.tab').forEach(b => b.onclick = () => {
+    const t = b.dataset.tab;
+    document.querySelectorAll('button.tab').forEach(x => x.classList.toggle('active', x === b));
+    $('tabInvoice').hidden = t !== 'Invoice'; $('tabProducts').hidden = t !== 'Products'; $('tabParties').hidden = t !== 'Parties';
+    document.querySelectorAll('.invOnly').forEach(x => x.style.display = t === 'Invoice' ? '' : 'none');
+  });
+
+  renderProducts(); renderParties(); renderHist(); resetForm();
+})();
+</script>
+</body>
+</html>
