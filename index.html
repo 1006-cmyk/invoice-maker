@@ -61,6 +61,10 @@
   td input.bad { outline:1px solid var(--err); }
   td.sr, td.amt { text-align:center; padding:6px; }
   tr.fill td { height:30px; }
+  #tbl { table-layout:fixed; }
+  #tbl th:nth-child(1) { width:5%; } #tbl th:nth-child(2) { width:32%; } #tbl th:nth-child(3) { width:11%; } #tbl th:nth-child(4) { width:9%; }
+  #tbl th:nth-child(5) { width:8%; } #tbl th:nth-child(6) { width:8%; } #tbl th:nth-child(7) { width:11%; } #tbl th:nth-child(8) { width:16%; } #tbl th:nth-child(9) { width:36px; }
+  #tbl td input { text-overflow:ellipsis; }
   #body tr td input, #body tr td select { background:transparent; }
   .add { margin:10px 12px; }
   .taxsel { padding:0 12px; font-size:12px; display:flex; gap:8px; align-items:center; margin-bottom:6px; }
@@ -153,8 +157,12 @@
     .pform > div[style*="flex:2"], .pform > div[style*="flex:3"], .pform > div[style*="flex:1.3"] { flex-basis:100% !important; }
     .lockbox { padding:20px; }
   }
+  @page { size: A4; margin: 8mm; }
   @media print {
     body { background:#fff; }
+    .sheet { font-size:12px; }
+    thead { display:table-header-group; }
+    #body tr, .totrow, .bottom, .tx, .sign, .top { break-inside:avoid; page-break-inside:avoid; }
     #dd { display:none !important; }
     #lock { display:none !important; }
     .bar, .add, .errmsg, .hist, button, .noprint, .remember, .taxsel { display:none !important; }
@@ -268,15 +276,15 @@
     <table id="tbl">
       <thead>
         <tr>
-          <th style="width:42px">Sr.</th>
+          <th>Sr.</th>
           <th>Description of Goods</th>
-          <th style="width:100px">HSN Code</th>
-          <th style="width:80px">GST%</th>
-          <th style="width:80px">QTY.</th>
-          <th style="width:80px">MOU</th>
-          <th style="width:100px">Rate</th>
-          <th style="width:120px">Amount</th>
-          <th class="noprint" style="width:36px"></th>
+          <th>HSN Code</th>
+          <th>GST%</th>
+          <th>QTY.</th>
+          <th>MOU</th>
+          <th>Rate</th>
+          <th>Amount</th>
+          <th class="noprint"></th>
         </tr>
       </thead>
       <tbody id="body"></tbody>
@@ -426,6 +434,7 @@
   $('cState').innerHTML = stOptions; $('paState').innerHTML = stOptions;
 
   let curParty = null; // party chosen for the current invoice (a copy is saved with the invoice)
+  const MIN_ROWS = 3; // table shows 3 lines by default; grows as products are added
   let viewing = null; // saved invoice being viewed, or null for new
 
   /* ---------- rows ---------- */
@@ -445,7 +454,7 @@
   function addRow() { $('body').insertAdjacentHTML('beforeend', rowHtml()); renumber(); }
   function renumber() {
     [...$('body').rows].forEach((r,i) => r.cells[0].textContent = i+1);
-    const n = Math.max(0, 12 - $('body').rows.length);
+    const n = Math.max(0, MIN_ROWS - $('body').rows.length);
     [...$('body').rows].forEach((r,i) => r.classList.toggle('alt', i % 2 === 1));
     const base = $('body').rows.length;
     $('fill').innerHTML = Array.from({ length: n }, (_, i) => `<tr class="fill${(base + i) % 2 ? ' alt' : ''}"><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td class="noprint"></td></tr>`).join('');
