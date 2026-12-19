@@ -193,6 +193,8 @@
   <button class="sec" id="logoutBtn">Log out</button>
   <button class="sec invOnly" id="newBtn">New invoice</button>
   <button class="invOnly" id="genBtn">Generate invoice</button>
+  <button class="invOnly" id="shareBtn">Share PDF</button>
+  <button class="sec invOnly" id="dlBtn">Download PDF</button>
 </div>
 
 <div class="wrap">
@@ -806,6 +808,226 @@
   });
   window.addEventListener('scroll', hideDD, true); window.addEventListener('resize', hideDD);
 
+  /* ---------- PDF export (built by hand, no libraries, works offline) ---------- */
+  const PW = 595.28, PH = 841.89, PM = 22;
+  const BLUE = [0.663, 0.769, 0.894], ALT = [0.918, 0.949, 0.984], INK = [0.106, 0.165, 0.29];
+  const mctx = document.createElement('canvas').getContext('2d');
+  const tw = (s, size, bold, italic) => { mctx.font = (italic ? 'italic ' : '') + (bold ? 'bold ' : '') + '100px Arial'; return mctx.measureText(s).width * size / 100; };
+  const clean = s => String(s == null ? '' : s).replace(/[\r\t]/g, ' ').replace(/[^\x20-\x7e\xa0-\xff]/g, '?');
+  const pdfStr = s => '(' + clean(s).replace(/[\\()]/g, '\\$&').replace(/[\x80-\xff]/g, c => '\\' + c.charCodeAt(0).toString(8).padStart(3, '0')) + ')';
+  const fx = n => n.toFixed(2);
+  const strBytes = s => { const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i) & 255; return u; };
+  function wrapText(text, w, size, bold, italic) {
+    const out = [];
+    String(text || '').split('\n').forEach(par => {
+      let line = '';
+      par.split(/\s+/).filter(Boolean).forEach(word => {
+        while (word && tw(word, size, bold, italic) > w) {
+          let i = word.length; while (i > 1 && tw(word.slice(0, i), size, bold, italic) > w) i--;
+          if (line) { out.push(line); line = ''; }
+          out.push(word.slice(0, i)); word = word.slice(i);
+        }
+        if (!word) return;
+        const t = line ? line + ' ' + word : word;
+        if (tw(t, size, bold, italic) <= w) line = t; else { if (line) out.push(line); line = word; }
+      });
+      out.push(line);
+    });
+    return out;
+  }
+  const P = { pages: [], cur: null };
+  const newPage = () => { P.cur = { o: [], im: new Set() }; P.pages.push(P.cur); };
+  const rgb = (c, stroke) => c.map(fx).join(' ') + (stroke ? ' RG ' : ' rg ');
+  const pRect = (x, y, w, h, fill) => P.cur.o.push(rgb(fill) + fx(x) + ' ' + fx(PH - y - h) + ' ' + fx(w) + ' ' + fx(h) + ' re f\n');
+  const pBox = (x, y, w, h, lw) => P.cur.o.push('0.13 0.13 0.13 RG ' + (lw || 1) + ' w ' + fx(x) + ' ' + fx(PH - y - h) + ' ' + fx(w) + ' ' + fx(h) + ' re S\n');
+  const pLine = (x1, y1, x2, y2, lw) => P.cur.o.push('0.13 0.13 0.13 RG ' + (lw || 1) + ' w ' + fx(x1) + ' ' + fx(PH - y1) + ' m ' + fx(x2) + ' ' + fx(PH - y2) + ' l S\n');
+  function pText(s, x, y, size, o) {
+    o = o || {}; s = String(s == null ? '' : s); if (!s) return;
+    const font = o.bold ? (o.italic ? 'F4' : 'F2') : (o.italic ? 'F3' : 'F1');
+    const w = tw(s, size, o.bold, o.italic); let X = x;
+    if (o.align === 'c') X = x - w / 2; else if (o.align === 'r') X = x - w;
+    P.cur.o.push('BT ' + rgb(o.color || [0, 0, 0]) + '/' + font + ' ' + size + ' Tf ' + fx(X) + ' ' + fx(PH - y) + ' Td ' + pdfStr(s) + ' Tj ET\n');
+  }
+  function pImage(im, x, y, w, h) { P.cur.im.add(im.name); P.cur.o.push('q ' + fx(w) + ' 0 0 ' + fx(h) + ' ' + fx(x) + ' ' + fx(PH - y - h) + ' cm /' + im.name + ' Do Q\n'); }
+  const fit = (im, mw, mh) => { const s = Math.min(mw / im.w, mh / im.h); return [im.w * s, im.h * s]; };
+
+  function jpegFrom(dataUrl, name) {
+    return new Promise(res => {
+      if (!dataUrl) return res(null);
+      const im = new Image();
+      im.onload = () => {
+        const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
+        const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0);
+        const bin = atob(c.toDataURL('image/jpeg', 0.92).split(',')[1]), u = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+        res({ name, w: c.width, h: c.height, bytes: u });
+      };
+      im.onerror = () => res(null); im.src = dataUrl;
+    });
+  }
+
+  function pdfData() {
+    const rows = [...$('body').rows].map(r => ({
+      desc: r.querySelector('.p').value, hsn: r.querySelector('.h').value, gst: r.querySelector('.g').value + '%',
+      qty: r.querySelector('.q').value, mou: r.querySelector('.u').value, rate: r.querySelector('.r').value, amt: r.querySelector('.amt').textContent
+    }));
+    const t = id => $(id).textContent;
+    return {
+      seller: $('seller').value, cAddr: $('cAddr').value, cMobile: $('cMobile').value, cGst: $('cGst').value,
+      state: $('cState').value ? $('cState').selectedOptions[0].textContent : '',
+      party: curParty ? curParty.name : '', partyAddr: curParty ? partyLines(curParty).join('\n') : '', partyGst: t('partyGstShow'),
+      vehicle: $('vehicle').value, no: t('invNo'), date: t('invDate'), rows,
+      qty: t('tQty'), basic: t('tBasic'), cgst: t('tCgst'), sgst: t('tSgst'), igst: t('tIgst'), sgstLbl: t('lblSgst'), round: t('tRound'), net: t('tNet'), words: t('words'),
+      remark: $('remark').value,
+      bank: [['A/C. NAME :', 'bAcName'], ['BANK NAME :', 'bBank'], ['ACCOUNT NO. :', 'bAcNo'], ['IFSC CODE :', 'bIfsc'], ['BRANCH NAME :', 'bBranch']].map(x => [x[0], $(x[1]).value]),
+      logo: localStorage.getItem('inv_logo'), sign: localStorage.getItem('inv_sign')
+    };
+  }
+
+  function layout(d, logo, sign) {
+    P.pages = []; newPage();
+    const X0 = PM, CW = PW - 2 * PM, X1 = X0 + CW, LW = CW * 0.64, LIM = PH - PM - 16;
+    let y = PM, top = PM;
+    const frame = yEnd => pBox(X0, top, CW, yEnd - top, 1.6);
+
+    // company block
+    const nameL = wrapText(d.seller, CW - 200, 20, true), addrL = wrapText(d.cAddr, CW - 200, 8.5);
+    const contact = [d.cMobile && 'Mobile: ' + d.cMobile, d.cGst && 'GST No.: ' + d.cGst].filter(Boolean).join('      ');
+    let h = 10 + nameL.length * 24 + 4 + addrL.length * 11 + 6 + (contact ? 13 : 0) + (d.state ? 13 : 0) + 8;
+    h = Math.max(h, logo ? 78 : 0);
+    let cy = y + 10;
+    if (logo) { const [w, hh] = fit(logo, 90, 62); pImage(logo, X0 + 10, y + 8, w, hh); }
+    nameL.forEach(l => { cy += 24; pText(l, X0 + CW / 2, cy - 5, 20, { bold: true, align: 'c', color: INK }); });
+    cy += 4; addrL.forEach(l => { cy += 11; pText(l, X0 + CW / 2, cy - 2, 8.5, { align: 'c' }); });
+    cy += 6; if (contact) { cy += 13; pText(contact, X0 + CW / 2, cy - 3, 9, { align: 'c' }); }
+    if (d.state) { cy += 13; pText('State: ' + d.state, X0 + CW / 2, cy - 3, 9, { align: 'c' }); }
+    y += h; pLine(X0, y, X1, y, 1.6);
+
+    // party + invoice info
+    const partyL = wrapText(d.partyAddr, LW - 20, 9);
+    const leftH = 44 + partyL.length * 11.5 + 8 + 22, rowH = Math.max(leftH, 84);
+    pText('Party Name :', X0 + 10, y + 14, 9, { bold: true });
+    pText(d.party, X0 + 10, y + 29, 11, { bold: true, color: INK });
+    partyL.forEach((l, i) => pText(l, X0 + 10, y + 44 + i * 11.5, 9));
+    pLine(X0, y + rowH - 22, X0 + LW, y + rowH - 22, 1.6);
+    pText('GST :', X0 + 10, y + rowH - 8, 9, { bold: true });
+    pText(d.partyGst, X0 + 42, y + rowH - 8, 9);
+    pLine(X0 + LW, y, X0 + LW, y + rowH, 1.6);
+    pRect(X0 + LW, y, CW - LW, 22, BLUE); pLine(X0 + LW, y + 22, X1, y + 22, 1.6);
+    pText('TAX INVOICE', X0 + LW + (CW - LW) / 2, y + 15, 10.5, { bold: true, align: 'c' });
+    [['INVOICE NO. :', d.no], ['DATE :', d.date], ['VEHICLE NO. :', d.vehicle]].forEach((m, i) => {
+      pText(m[0], X0 + LW + 88, y + 40 + i * 17, 8.5, { bold: true, align: 'r' }); pText(m[1], X0 + LW + 94, y + 40 + i * 17, 9);
+    });
+    y += rowH; pLine(X0, y, X1, y, 1.6);
+
+    // table
+    const pct = [5, 32, 11, 9, 8, 8, 11, 16], cw = pct.map(p => CW * p / 100), cx = [X0]; cw.forEach((w, i) => cx.push(cx[i] + w));
+    const heads = ['Sr.', 'Description of Goods', 'HSN Code', 'GST%', 'QTY.', 'MOU', 'Rate', 'Amount'];
+    function head() {
+      pRect(X0, y, CW, 24, BLUE); pLine(X0, y + 24, X1, y + 24, 1.2);
+      heads.forEach((t, i) => { pText(t, cx[i] + cw[i] / 2, y + 15.5, 8.5, { bold: true, align: 'c' }); if (i) pLine(cx[i], y, cx[i], y + 24, 0.8); });
+      y += 24;
+    }
+    head();
+    const rows = d.rows.slice(); while (rows.length < 3) rows.push(null);
+    rows.forEach((r, idx) => {
+      const lines = r ? wrapText(r.desc, cw[1] - 10, 9).slice(0, 3) : [''];
+      const rh = Math.max(20, lines.length * 11 + 9);
+      if (y + rh > LIM) {
+        frame(y); newPage(); y = PM; top = PM; head();
+      }
+      if (idx % 2) pRect(X0, y, CW, rh, ALT);
+      cx.forEach((x, i) => { if (i > 0 && i < cx.length - 1) pLine(x, y, x, y + rh, 0.8); });
+      pLine(X0, y + rh, X1, y + rh, 0.4);
+      if (r) {
+        const mid = y + rh / 2 + 3;
+        pText(idx + 1, cx[0] + cw[0] / 2, mid, 8.5, { align: 'c' });
+        lines.forEach((l, i) => pText(l, cx[1] + cw[1] / 2, y + 14 + i * 11, 9, { align: 'c' }));
+        [r.hsn, r.gst, r.qty, r.mou, r.rate, r.amt].forEach((v, i) => pText(v, cx[i + 2] + cw[i + 2] / 2, mid, 9, { align: 'c' }));
+      }
+      y += rh;
+    });
+
+    // footer measurements
+    const rmL = wrapText(d.remark, LW - 20, 9), wdL = wrapText(d.words, LW - 20, 9, false, true);
+    const remH = Math.max(70, 16 + rmL.length * 11 + 10 + 14 + wdL.length * 11 + 8), bankH = 14 + d.bank.length * 14;
+    const leftB = remH + bankH, rightB = 4 + 4 * 16 + 28 + 92, botH = Math.max(leftB, rightB), TOT = 24;
+    if (y + TOT + botH > LIM + 16) { frame(y); newPage(); y = PM; top = PM; }
+
+    // totals row
+    pLine(X0, y, X1, y, 1.6);
+    const bw = tw('BASIC VALUE : ' + d.basic, 9.5, true);
+    pText('BASIC VALUE : ' + d.basic, X1 - 12, y + 16, 9.5, { bold: true, align: 'r' });
+    pText('TOTAL QTY. : ' + d.qty, X1 - 12 - bw - 26, y + 16, 9.5, { bold: true, align: 'r' });
+    y += TOT; pLine(X0, y, X1, y, 1.6);
+
+    // bottom block
+    pLine(X0 + LW, y, X0 + LW, y + botH, 1.6);
+    pText('Remark', X0 + 10, y + 13, 8.5, { italic: true, bold: true });
+    rmL.forEach((l, i) => pText(l, X0 + 10, y + 26 + i * 11, 9));
+    const wy = y + remH - 8 - wdL.length * 11 - 14;
+    pText('AMOUNT IN WORD', X0 + 10, wy + 10, 9, { bold: true, italic: true });
+    wdL.forEach((l, i) => pText(l, X0 + 10, wy + 22 + i * 11, 9, { italic: true }));
+    pLine(X0, y + remH, X0 + LW, y + remH, 1.6);
+    d.bank.forEach((b, i) => { const by = y + remH + 17 + i * 14; pText(b[0], X0 + 10, by, 8.5, { bold: true }); pText(b[1], X0 + 92, by, 9); });
+    const tx = [[ 'CGST :', d.cgst], [d.sgstLbl, d.sgst], ['IGST :', d.igst], ['ROUND OFF :', d.round]], lx = X0 + LW + (CW - LW) * 0.58, vx = X1 - 12;
+    tx.forEach((t, i) => { const ty = y + 18 + i * 16; pText(t[0], lx, ty, 9, { bold: true, align: 'r' }); pText(t[1], vx, ty, 9, { bold: true, align: 'r' }); });
+    pText('NET TOTAL :', lx, y + 18 + 4 * 16 + 8, 11, { bold: true, align: 'r' }); pText(d.net, vx, y + 18 + 4 * 16 + 8, 11, { bold: true, align: 'r' });
+    const sy = y + 4 + 4 * 16 + 28; pLine(X0 + LW, sy, X1, sy, 1.6);
+    pText(d.seller, X0 + LW + 10, sy + 14, 9, { bold: true });
+    if (sign) { const [w, hh] = fit(sign, 120, 44); pImage(sign, X1 - 14 - w, y + botH - 18 - hh, w, hh); }
+    pText('Authorised Sign.', X1 - 12, y + botH - 8, 9, { italic: true, bold: true, align: 'r' });
+    y += botH; frame(y);
+
+    if (P.pages.length > 1) P.pages.forEach((pg, i) => { P.cur = pg; pText('Page ' + (i + 1) + ' of ' + P.pages.length, PW / 2, PH - 10, 7, { align: 'c', color: [0.4, 0.4, 0.4] }); });
+  }
+
+  function assemble(imgs) {
+    const chunks = []; let len = 0; const off = [];
+    const push = b => { const u = typeof b === 'string' ? strBytes(b) : b; chunks.push(u); len += u.length; };
+    const obj = (n, parts) => { off[n] = len; push(n + ' 0 obj\n'); parts.forEach(push); push('\nendobj\n'); };
+    const n = P.pages.length, imgBase = 7, pageBase = imgBase + imgs.length, imgNo = {};
+    imgs.forEach((im, i) => imgNo[im.name] = imgBase + i);
+    push('%PDF-1.4\n%\xe2\xe3\xcf\xd3\n');
+    obj(1, ['<< /Type /Catalog /Pages 2 0 R >>']);
+    obj(2, ['<< /Type /Pages /Count ' + n + ' /Kids [' + P.pages.map((_, i) => (pageBase + 2 * i + 1) + ' 0 R').join(' ') + '] >>']);
+    ['Helvetica', 'Helvetica-Bold', 'Helvetica-Oblique', 'Helvetica-BoldOblique'].forEach((f, i) => obj(3 + i, ['<< /Type /Font /Subtype /Type1 /BaseFont /' + f + ' /Encoding /WinAnsiEncoding >>']));
+    imgs.forEach((im, i) => obj(imgBase + i, ['<< /Type /XObject /Subtype /Image /Width ' + im.w + ' /Height ' + im.h + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + im.bytes.length + ' >>\nstream\n', im.bytes, '\nendstream']));
+    P.pages.forEach((pg, i) => {
+      const c = strBytes(pg.o.join(''));
+      obj(pageBase + 2 * i, ['<< /Length ' + c.length + ' >>\nstream\n', c, '\nendstream']);
+      const xo = [...pg.im].map(k => '/' + k + ' ' + imgNo[k] + ' 0 R').join(' ');
+      obj(pageBase + 2 * i + 1, ['<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + PW + ' ' + PH + '] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R >>' + (xo ? ' /XObject << ' + xo + ' >>' : '') + ' >> /Contents ' + (pageBase + 2 * i) + ' 0 R >>']);
+    });
+    const total = pageBase + 2 * n, xref = len;
+    let x = 'xref\n0 ' + total + '\n0000000000 65535 f \n';
+    for (let i = 1; i < total; i++) x += String(off[i]).padStart(10, '0') + ' 00000 n \n';
+    push(x + 'trailer\n<< /Size ' + total + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF');
+    return new Blob(chunks, { type: 'application/pdf' });
+  }
+
+  async function buildPdfBlob() {
+    const d = pdfData();
+    const [lg, sg] = await Promise.all([jpegFrom(d.logo, 'Im1'), jpegFrom(d.sign, 'Im2')]);
+    layout(d, lg, sg);
+    return assemble([lg, sg].filter(Boolean));
+  }
+  async function exportPdf(share) {
+    try {
+      if (!viewing && !commit()) return;
+      const blob = await buildPdfBlob();
+      const name = 'Invoice-' + viewing.no + '-' + (curParty ? curParty.name : 'party').replace(/[^A-Za-z0-9]+/g, '_') + '.pdf';
+      const file = new File([blob], name, { type: 'application/pdf' });
+      if (share && navigator.canShare && navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file], title: 'Invoice ' + viewing.no }); return; }
+        catch (e) { if (e.name === 'AbortError') return; }
+      }
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      if (share) $('err').textContent = 'Sharing is not supported in this browser, so the PDF was downloaded instead.';
+    } catch (e) { $('err').textContent = 'Could not create the PDF: ' + e.message; }
+  }
+
   /* ---------- events ---------- */
   $('body').addEventListener('change', e => {
     const t = e.target;
@@ -830,17 +1052,19 @@
   $('taxType').addEventListener('change', recalc);
   $('addBtn').onclick = () => { if (!viewing) addRow(); };
   $('newBtn').onclick = resetForm;
-  $('genBtn').onclick = () => {
-    if (viewing) return window.print();
-    if (!validate()) return;
+  function commit() {
+    if (!validate()) return null;
     const inv = snapshot();
     const list = load(KEY_LIST, []); list.push(inv);
     localStorage.setItem(KEY_LIST, JSON.stringify(list));
     localStorage.setItem(KEY_SEQ, inv.no);
     renderHist();
     showInvoice(inv);
-    window.print();
-  };
+    return inv;
+  }
+  $('genBtn').onclick = () => { if (viewing || commit()) window.print(); };
+  $('shareBtn').onclick = () => exportPdf(true);
+  $('dlBtn').onclick = () => exportPdf(false);
   $('hist').addEventListener('click', e => {
     const no = e.target.dataset.no; if (!no) return;
     const inv = load(KEY_LIST, []).find(i => String(i.no) === no);
